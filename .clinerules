@@ -1,0 +1,26 @@
+# Project: Ask Your Docs
+
+RAG app: users upload documents and ask questions; answers cite sources.
+
+## Stack
+
+- apps/frontend: Next.js + TypeScript
+- apps/backend: NestJS + TypeScript (strict)
+- DB: PostgreSQL on Neon with pgvector, via Prisma
+- LLM + embeddings: Gemini API
+- Free tiers only. Do not add paid services or dependencies.
+
+## Rules
+
+- Never read, print, or edit .env files. Use .env.example for variable names.
+- No secrets in code or commits.
+- Do one task at a time. Stop and summarize after each task.
+- Prefer the simplest approach. Don't add libraries without asking.
+- Validate input with DTOs (class-validator).
+- Add or update a test for every new service.
+- Do not run git push, git reset, or delete files without asking.
+- After each task, list the files changed and how to verify.
+
+## Layout
+
+apps/backend, apps/frontend, docs/plans, DECISIONS.md

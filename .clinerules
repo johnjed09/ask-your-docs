@@ -24,3 +24,26 @@ RAG app: users upload documents and ask questions; answers cite sources.
 ## Layout
 
 apps/backend, apps/frontend, docs/plans, DECISIONS.md
+
+## Scaffolding and cleanup
+
+- Scaffold directly into the target folder (apps/backend, apps/frontend). If a temp folder is unavoidable, tell me before and after.
+- Never leave scratch or temp files in the repo. Before deleting anything, list exactly what will be deleted and wait for my approval.
+- Never touch .env files, including when moving or copying project files.
+- Do not run rm -rf on anything outside the repo.
+
+## Backend structure (NestJS)
+
+- Organize by feature. Every feature gets its own folder in src/<feature>/ with:
+  <feature>.module.ts, <feature>.controller.ts, <feature>.service.ts, dto/, and
+  <feature>.service.spec.ts. Register the module in app.module.ts.
+- Never put feature files directly in src/ root. Only main.ts and app.module.ts live there.
+- Shared code goes in src/common/. Database access goes in src/database/.
+- Controllers handle HTTP only. Business logic belongs in services.
+- Prefer the Nest CLI for new features, e.g. `nest g resource <name> --no-spec`
+  (or `nest g module/controller/service <name>`), then trim what isn't needed.
+- When adding an endpoint, extend the existing feature folder if one exists.
+
+## Follow-up queries for changes
+
+Answer follow-up questions about code changes in 1-3 short sentences with no code recap unless I ask for detail, but always flag any risk, error, or uncertainty.

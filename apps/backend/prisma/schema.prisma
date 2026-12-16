@@ -8,3 +8,70 @@ datasource db {
   provider   = "postgresql"
   extensions = [vector]
 }
+
+enum DocumentStatus {
+  PENDING
+  PROCESSING
+  READY
+  FAILED
+}
+
+model User {
+  id         String    @id @default(uuid()) @map("id") @db.Uuid
+  email      String    @unique @map("email")
+  passwordHash String  @map("password_hash")
+  createdAt  DateTime  @default(now()) @map("created_at")
+
+  documents Document[]
+  chunks    Chunk[]
+  messages  Message[]
+
+  @@map("users")
+}
+
+model Document {
+  id          String         @id @default(uuid()) @map("id") @db.Uuid
+  userId      String         @map("user_id") @db.Uuid
+  user        User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  filename    String         @map("filename")
+  mimeType    String         @map("mime_type")
+  sizeBytes   Int            @map("size_bytes")
+  status      DocumentStatus @default(PENDING) @map("status")
+  errorMessage String?      @map("error_message")
+  createdAt   DateTime      @default(now()) @map("created_at")
+
+  chunks Chunk[]
+
+  @@index([userId], map: "idx_documents_user_id")
+  @@map("documents")
+}
+
+model Chunk {
+  id          String                  @id @default(uuid()) @map("id") @db.Uuid
+  documentId  String                  @map("document_id") @db.Uuid
+  document    Document                @relation(fields: [documentId], references: [id], onDelete: Cascade)
+  userId      String                  @map("user_id") @db.Uuid
+  user        User                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  chunkIndex  Int                     @map("chunk_index")
+  content     String                  @map("content")
+  embedding   Unsupported("vector(768)") @map("embedding")
+  createdAt   DateTime               @default(now()) @map("created_at")
+
+  @@unique([documentId, chunkIndex], map: "chunks_document_id_chunk_index_key")
+  @@index([documentId], map: "idx_chunks_document_id")
+  @@index([userId], map: "idx_chunks_user_id")
+  @@map("chunks")
+}
+
+model Message {
+  id        String   @id @default(uuid()) @map("id") @db.Uuid
+  userId    String   @map("user_id") @db.Uuid
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  question  String   @map("question")
+  answer    String   @map("answer")
+  sources   Json     @map("sources")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  @@index([userId], map: "idx_messages_user_id")
+  @@map("messages")
+}

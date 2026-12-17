@@ -7,6 +7,14 @@ export interface ChunkWithEmbedding {
   embedding: number[];
 }
 
+export interface SimilarChunk {
+  documentId: string;
+  filename: string;
+  chunkIndex: number;
+  content: string;
+  score: number;
+}
+
 @Injectable()
 export class ChunksRepository {
   constructor(private readonly prisma: PrismaService) {}
@@ -36,6 +44,50 @@ export class ChunksRepository {
           )
         `;
       }
+    });
+  }
+
+  async searchSimilar(
+    userId: string,
+    embedding: number[],
+    topK = 5,
+    documentId?: string,
+  ): Promise<SimilarChunk[]> {
+    const embeddingVector = `[${embedding.join(',')}]`;
+    const documentFilter = documentId ?? null;
+
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$executeRaw`
+        SET LOCAL hnsw.iterative_scan = 'relaxed_order'
+      `;
+
+      return tx.$queryRaw<SimilarChunk[]>`
+        WITH candidates AS (
+          SELECT
+            c.document_id AS "documentId",
+            d.filename,
+            c.chunk_index AS "chunkIndex",
+            c.content,
+            c.embedding <=> ${embeddingVector}::vector(768) AS distance
+          FROM chunks c
+          JOIN documents d ON d.id = c.document_id
+          WHERE c.user_id = ${userId}::uuid
+            AND d.status = 'READY'
+            AND (
+              ${documentFilter}::uuid IS NULL
+              OR c.document_id = ${documentFilter}::uuid
+            )
+        )
+        SELECT
+          "documentId",
+          filename,
+          "chunkIndex",
+          content,
+          1 - distance AS score
+        FROM candidates
+        ORDER BY distance
+        LIMIT ${topK}
+      `;
     });
   }
 }

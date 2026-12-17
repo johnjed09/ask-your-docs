@@ -33,3 +33,7 @@ Short log of non-obvious choices and why. Newest at the bottom.
 ## Before deploying
 
 - Set Nest's `trust proxy`, or the rate limiter will see Render's proxy IP for every request.
+
+## Documents and ingestion
+
+- **Uploads are processed in memory and ingested in a background job inside the Nest process**, so no files are stored (Render's free disk is ephemeral) and no queue service is needed; interrupted jobs are marked FAILED on startup.

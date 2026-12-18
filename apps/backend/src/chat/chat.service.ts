@@ -37,9 +37,27 @@ export interface GeminiGenerateContentClient {
   generateContent(
     params: GenerateContentParameters,
   ): Promise<GenerateContentResponse>;
+  generateContentStream(
+    params: GenerateContentParameters,
+  ): Promise<AsyncGenerator<GenerateContentResponse>>;
 }
 
 export const GEMINI_CLIENT = Symbol('GEMINI_CLIENT');
+
+export interface ChatStreamSource {
+  [key: string]: string | number | null;
+  index: number;
+  documentId: string;
+  documentTitle: string;
+  pageNumber: number | null;
+  chunkId: string;
+  snippet: string;
+}
+
+export type ChatStreamEvent =
+  | { type: 'sources'; sources: ChatStreamSource[] }
+  | { type: 'token'; text: string }
+  | { type: 'done'; done: true };
 
 const DEFAULT_CHAT_MODEL = 'gemini-3.5-flash-lite';
 const DEFAULT_MIN_SIMILARITY = 0.5;
@@ -77,6 +95,45 @@ export class ChatService {
     userId: string,
     dto: { question: string; documentId?: string },
   ): Promise<ChatResponse> {
+    const relevantChunks = await this.getRelevantChunks(userId, dto);
+
+    if (relevantChunks.length === 0) {
+      const answer = "I couldn't find that in your documents.";
+      await this.saveMessage(userId, dto.question, answer, []);
+      return { answer, sources: [] };
+    }
+
+    const answer = await this.generateAnswer(dto.question, relevantChunks);
+    const sources = relevantChunks.map(toChatSource);
+    await this.saveMessage(userId, dto.question, answer, sources);
+    return { answer, sources };
+  }
+
+  async *streamAsk(
+    userId: string,
+    dto: { question: string; documentId?: string },
+  ): AsyncGenerator<ChatStreamEvent> {
+    const relevantChunks = await this.getRelevantChunks(userId, dto);
+    const sources = relevantChunks.map(toChatStreamSource);
+    yield { type: 'sources', sources };
+
+    let answer = '';
+    for await (const text of this.generateAnswerStream(
+      dto.question,
+      relevantChunks,
+    )) {
+      answer += text;
+      yield { type: 'token', text };
+    }
+
+    await this.saveMessage(userId, dto.question, answer, sources);
+    yield { type: 'done', done: true };
+  }
+
+  private async getRelevantChunks(
+    userId: string,
+    dto: { question: string; documentId?: string },
+  ): Promise<SimilarChunk[]> {
     if (dto.documentId) {
       const document = await this.prisma.document.findFirst({
         where: {
@@ -111,17 +168,7 @@ export class ChatService {
     );
     const threshold = this.getSimilarityThreshold();
     const relevantChunks = matches.filter((chunk) => chunk.score >= threshold);
-
-    if (relevantChunks.length === 0) {
-      const answer = "I couldn't find that in your documents.";
-      await this.saveMessage(userId, dto.question, answer, []);
-      return { answer, sources: [] };
-    }
-
-    const answer = await this.generateAnswer(dto.question, relevantChunks);
-    const sources = relevantChunks.map(toChatSource);
-    await this.saveMessage(userId, dto.question, answer, sources);
-    return { answer, sources };
+    return relevantChunks;
   }
 
   async getHistory(userId: string, limit = 20) {
@@ -143,7 +190,7 @@ export class ChatService {
     userId: string,
     question: string,
     answer: string,
-    sources: ChatSource[],
+    sources: ChatSource[] | ChatStreamSource[],
   ): Promise<void> {
     await this.prisma.message.create({
       data: { userId, question, answer, sources },
@@ -205,6 +252,42 @@ export class ChatService {
     );
   }
 
+  private async *generateAnswerStream(
+    question: string,
+    chunks: SimilarChunk[],
+  ): AsyncGenerator<string> {
+    const prompt = buildChatPrompt(question, chunks);
+    const model = process.env.GEMINI_CHAT_MODEL?.trim() || DEFAULT_CHAT_MODEL;
+    const stream = await this.geminiClient.generateContentStream({
+      model,
+      contents: prompt,
+      config: {
+        systemInstruction: CHAT_SYSTEM_INSTRUCTION,
+        maxOutputTokens: MAX_OUTPUT_TOKENS,
+      },
+    });
+
+    let emittedText = false;
+    for await (const response of stream) {
+      if (this.isBlocked(response)) {
+        throw new BadGatewayException(
+          'The chat provider could not generate a response',
+        );
+      }
+      const text = response.text;
+      if (text) {
+        emittedText = true;
+        yield text;
+      }
+    }
+
+    if (!emittedText) {
+      throw new BadGatewayException(
+        'The chat provider returned an empty response',
+      );
+    }
+  }
+
   private isBlocked(response: GenerateContentResponse): boolean {
     if (response.promptFeedback?.blockReason) return true;
     return (
@@ -234,6 +317,20 @@ function toChatSource(chunk: SimilarChunk): ChatSource {
     filename: chunk.filename,
     chunkIndex: chunk.chunkIndex,
     score: chunk.score,
+  };
+}
+
+function toChatStreamSource(
+  chunk: SimilarChunk,
+  index: number,
+): ChatStreamSource {
+  return {
+    index: index + 1,
+    documentId: chunk.documentId,
+    documentTitle: chunk.documentTitle,
+    pageNumber: chunk.pageNumber,
+    chunkId: chunk.chunkId,
+    snippet: chunk.content,
   };
 }
 

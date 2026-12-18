@@ -24,6 +24,7 @@ describe('ChatService', () => {
   let chunksRepository: { searchSimilar: ReturnType<typeof vi.fn> };
   let geminiClient: GeminiGenerateContentClient & {
     generateContent: ReturnType<typeof vi.fn>;
+    generateContentStream: ReturnType<typeof vi.fn>;
   };
   const previousSimilarity = process.env.RAG_MIN_SIMILARITY;
 
@@ -37,6 +38,7 @@ describe('ChatService', () => {
     chunksRepository = { searchSimilar: vi.fn() };
     geminiClient = {
       generateContent: vi.fn(),
+      generateContentStream: vi.fn(),
     };
 
     module = await Test.createTestingModule({
@@ -123,6 +125,61 @@ describe('ChatService', () => {
     const call = geminiClient.generateContent.mock.calls[0]?.[0];
     expect(call?.contents).toContain('[1] kept excerpt');
     expect(call?.contents).not.toContain('low score excerpt');
+  });
+
+  it('streams sources, tokens, and done in order', async () => {
+    embeddingService.embedBatch.mockResolvedValue([[0.1]]);
+    chunksRepository.searchSimilar.mockResolvedValue([
+      {
+        documentId: 'doc-1',
+        filename: 'doc.txt',
+        documentTitle: 'doc.txt',
+        pageNumber: null,
+        chunkId: 'chunk-1',
+        chunkIndex: 0,
+        content: 'kept excerpt',
+        score: 0.9,
+      },
+    ]);
+    async function* responseStream() {
+      yield { text: 'Hello' };
+      yield { text: ' world' };
+    }
+    geminiClient.generateContentStream.mockResolvedValue(responseStream());
+
+    const events = [];
+    for await (const event of chatService.streamAsk('caller-user', {
+      question: 'What is it?',
+    })) {
+      events.push(event);
+    }
+
+    expect(events).toEqual([
+      {
+        type: 'sources',
+        sources: [
+          {
+            index: 1,
+            documentId: 'doc-1',
+            documentTitle: 'doc.txt',
+            pageNumber: null,
+            chunkId: 'chunk-1',
+            snippet: 'kept excerpt',
+          },
+        ],
+      },
+      { type: 'token', text: 'Hello' },
+      { type: 'token', text: ' world' },
+      { type: 'done', done: true },
+    ]);
+    expect(prisma.message.create).toHaveBeenCalledWith({
+      data: {
+        userId: 'caller-user',
+        question: 'What is it?',
+        answer: 'Hello world',
+        sources: events[0]?.type === 'sources' ? events[0].sources : [],
+      },
+    });
   });
 
   it('returns a friendly 502 for a Gemini error', async () => {

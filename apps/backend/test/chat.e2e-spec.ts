@@ -137,7 +137,10 @@ describe('Chat (e2e)', () => {
   let fake: ReturnType<typeof createFakePrisma>;
   let embeddingService: { embedBatch: ReturnType<typeof vi.fn> };
   let chunksRepository: { searchSimilar: ReturnType<typeof vi.fn> };
-  let geminiClient: { generateContent: ReturnType<typeof vi.fn> };
+  let geminiClient: {
+    generateContent: ReturnType<typeof vi.fn>;
+    generateContentStream: ReturnType<typeof vi.fn>;
+  };
   let aliceToken: string;
   let aliceId: string;
   let bobToken: string;
@@ -169,6 +172,9 @@ describe('Chat (e2e)', () => {
         {
           documentId: '00000000-0000-4000-8000-000000000010',
           filename: 'doc.txt',
+          documentTitle: 'doc.txt',
+          pageNumber: null,
+          chunkId: '00000000-0000-4000-8000-000000000020',
           chunkIndex: 0,
           content: 'The answer is in the document.',
           score: 0.9,
@@ -177,6 +183,13 @@ describe('Chat (e2e)', () => {
     };
     geminiClient = {
       generateContent: vi.fn().mockResolvedValue({ text: 'The answer.' }),
+      generateContentStream: vi.fn().mockImplementation(async () => {
+        async function* stream() {
+          yield { text: 'The ' };
+          yield { text: 'answer.' };
+        }
+        return stream();
+      }),
     };
 
     const moduleFixture: TestingModule = await Test.createTestingModule({
@@ -253,6 +266,44 @@ describe('Chat (e2e)', () => {
       .post('/chat')
       .send({ question: 'Question?' })
       .expect(401);
+  });
+
+  it('streams sources, tokens, and done over SSE', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/chat/stream')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .send({ question: 'What is the answer?' })
+      .expect(200);
+
+    expect(response.headers['content-type']).toContain('text/event-stream');
+    expect(response.headers['cache-control']).toBe('no-cache');
+    expect(response.headers['connection']).toBe('keep-alive');
+    expect(response.text).toContain('event: sources\n');
+    expect(response.text).toContain(
+      '"index":1,"documentId":"00000000-0000-4000-8000-000000000010"',
+    );
+    expect(response.text).toContain('event: token\ndata: {"text":"The "}');
+    expect(response.text).toContain(
+      'event: token\ndata: {"text":"answer."}',
+    );
+    expect(response.text).toContain('event: done\ndata: {"done":true}');
+  });
+
+  it('streams a safe error event when Gemini fails', async () => {
+    geminiClient.generateContentStream.mockRejectedValue(
+      new Error('provider secret'),
+    );
+
+    const response = await request(app.getHttpServer())
+      .post('/chat/stream')
+      .set('Authorization', `Bearer ${aliceToken}`)
+      .send({ question: 'What is the answer?' })
+      .expect(200);
+
+    expect(response.text).toContain(
+      'event: error\ndata: {"message":"The chat service is temporarily unavailable"}',
+    );
+    expect(response.text).not.toContain('provider secret');
   });
 
   it('returns 400 for empty, overlong, or non-uuid input', async () => {

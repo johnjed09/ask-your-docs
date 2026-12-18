@@ -24,6 +24,8 @@ import {
         });
         return {
           generateContent: (params) => client.models.generateContent(params),
+          generateContentStream: (params) =>
+            client.models.generateContentStream(params),
         };
       },
     },

@@ -10,6 +10,9 @@ export interface ChunkWithEmbedding {
 export interface SimilarChunk {
   documentId: string;
   filename: string;
+  documentTitle: string;
+  pageNumber: number | null;
+  chunkId: string;
   chunkIndex: number;
   content: string;
   score: number;
@@ -66,6 +69,9 @@ export class ChunksRepository {
           SELECT
             c.document_id AS "documentId",
             d.filename,
+            d.filename AS "documentTitle",
+            NULL::integer AS "pageNumber",
+            c.id AS "chunkId",
             c.chunk_index AS "chunkIndex",
             c.content,
             c.embedding <=> ${embeddingVector}::vector(768) AS distance
@@ -81,6 +87,9 @@ export class ChunksRepository {
         SELECT
           "documentId",
           filename,
+          "documentTitle",
+          "pageNumber",
+          "chunkId",
           "chunkIndex",
           content,
           1 - distance AS score
